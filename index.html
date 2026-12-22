@@ -43,8 +43,8 @@ header{text-align:center;border-bottom:1px dotted var(--d);padding-bottom:14px;m
   Fill in only the Project URL and Publishable (anon) key below.
   Never put the Supabase secret/service-role key in this file.
 */
-const SUPABASE_URL = "https://kkvfntdhvbfpsvxpgmjo.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_gLdkbFbTM93NGKJIPvbhLA_OOD78tA0";
+const SUPABASE_URL = "PASTE_YOUR_SUPABASE_PROJECT_URL_HERE";
+const SUPABASE_PUBLISHABLE_KEY = "PASTE_YOUR_SUPABASE_PUBLISHABLE_KEY_HERE";
 const FUNCTION_URL = SUPABASE_URL.replace(/\/$/, "") + "/functions/v1/nafs-admin";
 
 const app = document.getElementById("app");
@@ -369,7 +369,73 @@ async function sendPersonaReply(playerId) {
   } catch (error) { showError("personaReplyError", error.message); }
 }
 
+function recoveryTokenFromUrl() {
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const query = new URLSearchParams(window.location.search);
+  const type = hash.get("type") || query.get("type");
+  const token = hash.get("access_token") || query.get("access_token");
+  const error = hash.get("error_description") || query.get("error_description") || query.get("error");
+  if (error) return { error: decodeURIComponent(error.replace(/\+/g, " ")) };
+  if (type === "recovery" && token) return { token };
+  return null;
+}
+
+function passwordRecoveryView(accessToken) {
+  masthead.classList.remove("hidden");
+  page("ACCOUNT RECOVERY // SET NEW PASSWORD", `<div style="max-width:520px">
+    <p>RECOVERY LINK ACCEPTED. ENTER A NEW PASSWORD.</p>
+    <label>NEW PASSWORD</label><input id="newRecoveryPassword" type="password" autocomplete="new-password">
+    <label>CONFIRM NEW PASSWORD</label><input id="confirmRecoveryPassword" type="password" autocomplete="new-password">
+    <p><button id="saveRecoveryBtn" onclick="saveRecoveredPassword()">[ SAVE NEW PASSWORD ]</button></p>
+    <div id="recoveryError" class="error" role="status"></div>
+  </div>`);
+  window.__nafsRecoveryToken = accessToken;
+  for (const id of ["newRecoveryPassword", "confirmRecoveryPassword"]) {
+    document.getElementById(id)?.addEventListener("keydown", e => { if (e.key === "Enter") saveRecoveredPassword(); });
+  }
+}
+
+async function saveRecoveredPassword() {
+  const password = document.getElementById("newRecoveryPassword")?.value || "";
+  const confirm = document.getElementById("confirmRecoveryPassword")?.value || "";
+  const token = window.__nafsRecoveryToken;
+  if (!token) return showError("recoveryError", "RECOVERY SESSION NOT FOUND. REQUEST A NEW RESET EMAIL.");
+  if (password.length < 8) return showError("recoveryError", "PASSWORD MUST CONTAIN AT LEAST 8 CHARACTERS.");
+  if (password !== confirm) return showError("recoveryError", "PASSWORDS DO NOT MATCH.");
+  const button = document.getElementById("saveRecoveryBtn");
+  if (button) button.disabled = true;
+  showError("recoveryError", "UPDATING CREDENTIALS...");
+  try {
+    const response = await fetch(SUPABASE_URL.replace(/\/$/, "") + "/auth/v1/user", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "apikey": SUPABASE_PUBLISHABLE_KEY,
+        "Authorization": "Bearer " + token
+      },
+      body: JSON.stringify({ password })
+    });
+    let result = {};
+    try { result = await response.json(); } catch {}
+    if (!response.ok) throw new Error(result.message || result.msg || result.error_description || "PASSWORD UPDATE FAILED.");
+    window.__nafsRecoveryToken = null;
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    page("PASSWORD UPDATED", `<p>YOUR PASSWORD HAS BEEN CHANGED.</p><p>RETURN TO THE NAFS LOGIN SCREEN AND SIGN IN WITH YOUR NEW PASSWORD.</p><button onclick="loginView()">[ RETURN TO LOGIN ]</button>`);
+  } catch (error) {
+    showError("recoveryError", error.message || "PASSWORD UPDATE FAILED.");
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 async function restoreSession() {
+  const recovery = recoveryTokenFromUrl();
+  if (recovery?.error) {
+    masthead.classList.remove("hidden");
+    page("RECOVERY LINK ERROR", `<p class="error">${esc(recovery.error)}</p><p>REQUEST A NEW PASSWORD RESET EMAIL.</p><button onclick="loginView()">[ BACK TO LOGIN ]</button>`);
+    return;
+  }
+  if (recovery?.token) { passwordRecoveryView(recovery.token); return; }
   try {
     const savedSession = sessionStorage.getItem("nafs_session");
     const savedProfile = sessionStorage.getItem("nafs_profile");
