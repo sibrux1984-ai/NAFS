@@ -1,4 +1,6 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SCHRECKNET</title>
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NAFS // REMOTE OPERATIONS TERMINAL</title>
 <style>
 :root{--g:#57f477;--d:#278e43}*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#020503;color:var(--g);font:16px "Courier New",monospace;display:block;padding:0;overflow-x:hidden}#screen{width:100%;min-height:100vh;padding:clamp(22px,4vw,54px);border:0;background:radial-gradient(ellipse at center,#071109 0%,#030704 72%,#010201 100%);box-shadow:none;position:relative;overflow:hidden;isolation:isolate;animation:flicker 5.5s infinite}#screen:before{content:"";position:absolute;inset:0;z-index:20;pointer-events:none;background:radial-gradient(ellipse at center,transparent 42%,rgba(0,0,0,.42) 100%);opacity:.9}
 #screen:after{content:"";position:absolute;inset:0;z-index:21;pointer-events:none;background:repeating-linear-gradient(to bottom,rgba(0,0,0,0) 0px,rgba(0,0,0,0) 2px,rgba(0,0,0,.38) 3px,rgba(0,0,0,.38) 4px);opacity:.48;animation:crt-roll 9s linear infinite}
@@ -28,110 +30,362 @@ header{text-align:center;border-bottom:1px dotted var(--d);padding-bottom:14px;m
 #masthead h1{font-size:12px;letter-spacing:.16em;margin:0 0 2px;text-shadow:0 0 6px #57f47766}
 #masthead .small{font-size:10px;letter-spacing:.08em}
 @media(max-width:620px){#masthead{top:8px;right:10px}#masthead h1{font-size:10px}}
-</style></head><body><div id="screen"><header id="masthead" class="hidden"><h1>SCHRECKNET</h1><div class="small">SECURE MESSAGE EXCHANGE // NODE 07</div></header><main id="app"></main><div class="footer"><span>UNAUTHORIZED ACCESS IS PROHIBITED</span><span>BUILD 0.1 // LOCAL DEMO</span></div></div>
+</style>
+</head><body>
+<div id="screen">
+<header id="masthead" class="hidden"><h1>NAFS</h1><div class="small">NORTH ATLANTIC FREIGHT SERVICES // NODE 07</div></header>
+<main id="app"></main>
+<div class="footer"><span>AUTHORIZED STAFF ACCESS ONLY</span><span>NAFS MAIL TERMINAL // BUILD 2.0</span></div>
+</div>
 <script>
-const KEY='schrecknet_demo_v1',seed={users:[{login:'ADMIN',password:'admin-demo',role:'admin'},{login:'CAROLINE',password:'demo-caroline',role:'player'},{login:'ELIAS',password:'demo-elias',role:'player'},{login:'LUCIAN',password:'demo-lucian',role:'player'}],messages:[{id:1,from:'ADMIN',to:'CAROLINE',subject:'WELCOME TO SCHRECKNET',sentAt:Date.now(),body:'CAROLINE,\\n\\nYour terminal account is now active.\\n\\n— SYSTEM ADMINISTRATOR',read:false}],nextId:2};
-const SESSION_PASSWORD='0000'; // Demo gateway code; use server-side authentication before public deployment.
-let db;try{db=JSON.parse(localStorage.getItem(KEY))||structuredClone(seed)}catch{db=structuredClone(seed)}let me=null;
-const app=document.getElementById('app'),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function save(){localStorage.setItem(KEY,JSON.stringify(db))}
-const MAIL_DOMAIN='@schrecknet.com',SESSION_COOKIE='schrecknet_demo_user';
-function emailOf(login){return String(login||'').replace(/@schrecknet\\.com$/i,'')+MAIL_DOMAIN}
-function loginPart(value){return String(value||'').trim().replace(/@schrecknet\\.com$/i,'').toUpperCase()}
-function setRememberedUser(login){document.cookie=SESSION_COOKIE+'='+encodeURIComponent(login)+'; max-age=2592000; path=/; SameSite=Lax'}
-function rememberedUser(){const item=document.cookie.split('; ').find(x=>x.startsWith(SESSION_COOKIE+'='));if(item){try{return decodeURIComponent(item.split('=').slice(1).join('='))}catch{}}try{return localStorage.getItem(SESSION_COOKIE)||''}catch{return ''}}
-function clearRememberedUser(){try{document.cookie=SESSION_COOKIE+'=; max-age=0; path=/; SameSite=Lax'}catch{}try{localStorage.removeItem(SESSION_COOKIE)}catch{}}
-function messageAge(m){
-  const stamp=Number(m.sentAt)||Date.now();
-  const days=Math.max(0,Math.floor((Date.now()-stamp)/86400000));
-  if(days===0)return 'СЕГОДНЯ';
-  if(days===1)return '1 ДЕНЬ НАЗАД';
-  return days+' ДНЕЙ НАЗАД';
+/*
+  NAFS 2.0 — Supabase-connected client.
+  Fill in only the Project URL and Publishable (anon) key below.
+  Never put the Supabase secret/service-role key in this file.
+*/
+const SUPABASE_URL = "https://kkvfntdhvbfpsvxpgmjo.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_gLdkbFbTM93NGKJIPvbhLA_OOD78tA0";
+const FUNCTION_URL = SUPABASE_URL.replace(/\\/$/, "") + "/functions/v1/nafs-admin";
+
+const app = document.getElementById("app");
+const masthead = document.getElementById("masthead");
+let session = null;
+let profile = null;
+let contacts = { players: [], personas: [] };
+let currentMessages = [];
+let selectedPersona = null;
+let replyTarget = null;
+
+const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const mailOf = p => p?.mail_address || p?.email || p?.username || "UNKNOWN";
+const isAdmin = () => profile?.role === "admin";
+const stamp = value => value ? new Date(value).toLocaleString() : "UNKNOWN";
+
+function page(title, body) { app.innerHTML = `<h2>${title}</h2>${body}`; }
+function showError(id, message) { const el = document.getElementById(id); if (el) el.textContent = message; }
+
+async function api(action, payload = {}) {
+  if (!SUPABASE_URL.startsWith("https://") || SUPABASE_PUBLISHABLE_KEY.startsWith("PASTE_")) {
+    throw new Error("Сначала укажи Project URL и Publishable key в начале файла.");
+  }
+  const headers = {
+    "Content-Type": "application/json",
+    "apikey": SUPABASE_PUBLISHABLE_KEY
+  };
+  if (session?.access_token) headers.Authorization = "Bearer " + session.access_token;
+  const response = await fetch(FUNCTION_URL, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ action, ...payload })
+  });
+  let result = {};
+  try { result = await response.json(); } catch {}
+  if (!response.ok) throw new Error(result.error || `Server error (${response.status})`);
+  return result;
 }
 
-function type(el,s){el.textContent='';let i=0,t=setInterval(()=>{el.textContent+=s[i++]||'';if(i>=s.length)clearInterval(t)},8)}
-function page(title,body){app.innerHTML=`<h2>${title}</h2>${body}`}
-function sessionGate(){
-  app.innerHTML=`<div class="legacy-terminal">
+function sessionGate() {
+  app.innerHTML = `<div class="legacy-terminal">
     <div class="terminal-top">NORTH ATLANTIC FREIGHT SERVICES <span>REMOTE OPERATIONS TERMINAL</span></div>
-    <pre id="connectlog" class="connectlog"></pre>
+    <pre class="connectlog" id="connectlog"></pre>
     <div class="terminal-rule">--------------------------------------------------------------------------</div>
     <div class="terminal-menu">
       <div>NAFS / REGIONAL DISPATCH NETWORK</div>
       <div>NODE: AMS-04 &nbsp;&nbsp; PROTOCOL: X.25 / TCP GATEWAY</div>
       <div>APPLICATION: CARGO OPERATIONS CONSOLE 4.7</div>
       <div>--------------------------------------------------------------------------</div>
-      <div>AVAILABLE SERVICES</div>
-      <div>  01  Shipment status enquiry</div>
-      <div>  02  Dispatch schedule</div>
-      <div>  03  Depot directory</div>
-      <div>  04  Account services</div>
-      <div>--------------------------------------------------------------------------</div>
+      <div>AVAILABLE SERVICES</div><div>  01  Shipment status enquiry</div>
+      <div>  02  Dispatch schedule</div><div>  03  Depot directory</div>
+      <div>  04  Account services</div><div>--------------------------------------------------------------------------</div>
       <div class="terminal-warning">NOTICE: AUTHORIZED STAFF ACCESS ONLY</div>
     </div>
-    <form id="gateway-form" class="terminal-prompt">
-      <label for="sessionpass">CONTINUE SESSION - ENTER ACCESS CODE:</label>
-      <div class="prompt-line"><span>NAFS-AMS04&gt;</span><input id="sessionpass" type="password" autocomplete="off" autofocus aria-label="Access code"><button id="gateway-enter" type="submit">ENTER</button></div>
-      <div id="gateerr" class="error" role="status"></div>
-    </form>
     <div class="terminal-bottom">LINK: ESTABLISHED &nbsp;|&nbsp; MODE: INTERACTIVE &nbsp;|&nbsp; BUILD 2001.08</div>
+    <p><button onclick="loginView()">[ CONTINUE ]</button></p>
   </div>`;
-  const gatewayForm = document.getElementById('gateway-form');
-  gatewayForm?.addEventListener('submit', event => {
-    event.preventDefault();
-    unlockSession();
-  });
-  document.getElementById('gateway-enter')?.addEventListener('click', event => {
-    event.preventDefault();
-    unlockSession();
-  });
-
-  const log = [
+  const lines = [
     "NORTH ATLANTIC FREIGHT SERVICES - REMOTE ACCESS",
-    "Copyright (c) 1997-2001 NAFS Systems Division",
-    "",
+    "Copyright (c) 1997-2001 NAFS Systems Division", "",
     "Initializing modem gateway ................. OK",
     "Resolving regional node AMS-04 ............. OK",
     "Opening dispatch service ................... OK",
-    "Terminal emulation: VT220",
-    ""
+    "Terminal emulation: VT220", ""
   ];
-  let i=0;
-  const target=document.getElementById('connectlog');
-  const timer=setInterval(()=>{
-    if(!target){clearInterval(timer);return;}
-    target.textContent += log[i++] + "\n";
-    if(i>=log.length){clearInterval(timer);document.getElementById('sessionpass')?.focus();}
-  },180);
+  let i = 0;
+  const timer = setInterval(() => {
+    const target = document.getElementById("connectlog");
+    if (!target) { clearInterval(timer); return; }
+    target.textContent += lines[i++] + "\\n";
+    if (i >= lines.length) clearInterval(timer);
+  }, 100);
 }
-function unlockSession(){const field=document.getElementById('sessionpass');if(!field||field.value.trim()!==SESSION_PASSWORD){document.getElementById('gateerr').textContent='ACCESS DENIED. INVALID SESSION PASSWORD.';field?.select();return}bootSequence()}
-function bootSequence(){app.innerHTML=`<div class="gate"><div class="meta">REMOTE SESSION // INITIALIZING</div><h2 class="boot-title">SYSTEM STARTUP</h2><pre id="bootlog" class="bootlog"></pre><div class="progress"><span></span></div><div class="meta">LOADING MESSAGE TRANSFER SERVICE <span class="blink">_</span></div></div>`;const lines=['CHECKING MEMORY............. OK','VERIFYING LOCAL NODE........ OK','LOADING MAIL TRANSFER....... OK','ESTABLISHING SECURE SESSION. OK','SESSION READY.'];let i=0;const timer=setInterval(()=>{const el=document.getElementById('bootlog');if(!el){clearInterval(timer);return}el.textContent+=lines[i++]+'\n';if(i>=lines.length){clearInterval(timer);setTimeout(loginView,550)}},570)}
-function loginView(){document.getElementById('masthead').classList.remove('hidden');page('REMOTE ACCESS // USER AUTHENTICATION',`<div style="max-width:520px"><p>AUTHORIZED USER AUTHENTICATION REQUIRED.</p><div class="meta">ENTER YOUR AUTHORIZED CREDENTIALS.</div><label>MAIL ADDRESS</label><input id="login" autocomplete="username" placeholder="LOGIN@SCHRECKNET.COM"><label>ACCESS PASSWORD</label><input id="pass" type="password"><p><button onclick="login()">[ CONNECT ]</button></p><div id="err" class="error"></div><div class="notice"><b>LOCAL DEMO ACCOUNTS</b><br>ADMIN / admin-demo<br>CAROLINE / demo-caroline<br>ELIAS / demo-elias<br>LUCIAN / demo-lucian</div></div>`)}
-function login(){let u=db.users.find(x=>x.login===loginPart(document.getElementById('login').value)&&x.password===document.getElementById('pass').value);if(!u){document.getElementById('err').textContent='ACCESS DENIED.';return}me=u;setRememberedUser(u.login);home()}
-function logout(){me=null;clearRememberedUser();loginView()}
-function home(){let n=db.messages.filter(m=>m.to===me.login&&!m.read).length;page('MAIN MENU // '+esc(me.login),`<div class="row"><aside class="side"><div class="meta">USER: ${esc(emailOf(me.login))}</div><nav class="menu"><button class="inbox-menu" onclick="inbox()">[1] INBOX <span>[${n}]</span></button><button onclick="sent()">[2] SENT MAIL</button><button onclick="compose()">[3] COMPOSE</button>${me.role==='admin'?'<button onclick="users()">[4] USER ADMIN</button>':''}<button onclick="logout()">[Q] LOGOUT</button></nav></aside><section class="content"><p>CONNECTION ESTABLISHED.</p><pre id="welcome"></pre><div class="notice">LOCAL DEMO: data is stored only in this browser.</div></section></div>`);type(document.getElementById('welcome'),'INTERNAL MESSAGE EXCHANGE // NODE 07\nMAIL TRANSFER SERVICE READY.\nAWAITING COMMAND...')}
-function list(title,arr){page(title,`<div class="meta">${arr.length} MESSAGE(S) FOUND.</div>${arr.length?arr.sort((a,b)=>b.id-a.id).map(m=>`<div class="msg ${m.read?'':'unread'}" onclick="openMail(${m.id})"><b>${esc(m.subject)}</b><div class="meta">FROM: ${esc(emailOf(m.from))} &nbsp; TO: ${esc(emailOf(m.to))}<br>TIME: ${messageAge(m)}</div></div>`).join(''):'<p>NO MESSAGES FOUND.</p>'}<button onclick="home()">[ BACK ]</button>`)}
-function inbox(){list('INCOMING MESSAGES',db.messages.filter(m=>m.to===me.login))}
-function sent(){list('OUTGOING MESSAGES',db.messages.filter(m=>m.from===me.login))}
-function openMail(id){let m=db.messages.find(x=>x.id===id);if(!m||(m.to!==me.login&&m.from!==me.login&&me.role!=='admin'))return;m.read=true;save();page('MESSAGE BUFFER',`<div class="meta">FROM: ${esc(emailOf(m.from))}<br>TO: ${esc(emailOf(m.to))}<br>SUBJECT: ${esc(m.subject)}<br>TIME: ${messageAge(m)}</div><hr style="border:0;border-top:1px dashed var(--d)"><pre id="body"></pre><button onclick="inbox()">[ INBOX ]</button><button onclick="compose('${esc(m.from)}','RE: ${esc(m.subject)}')">[ REPLY ]</button>`);type(document.getElementById('body'),m.body)}
-function compose(to='',subject=''){let opts=db.users.filter(u=>u.login!==me.login).map(u=>`<option value="${esc(u.login)}" ${u.login===to?'selected':''}>${esc(emailOf(u.login))}</option>`).join('');page('NEW MESSAGE // BUFFER',`<label>TO</label><select id="to">${opts}</select><label>SUBJECT</label><input id="subject" maxlength="120" value="${esc(subject)}"><label>MESSAGE BODY</label><textarea id="body"></textarea><button onclick="send()">[ SEND MESSAGE ]</button><button onclick="home()">[ CANCEL ]</button><div id="err"></div>`)}
-function send(){let to=document.getElementById('to').value,s=document.getElementById('subject').value.trim(),b=document.getElementById('body').value.trim();if(!to||!s||!b){document.getElementById('err').textContent='TO, SUBJECT AND BODY REQUIRED.';return}db.messages.push({id:db.nextId++,from:me.login,to,subject:s,sentAt:Date.now(),body:b,read:false});save();page('MESSAGE TRANSMITTED',`<p>MESSAGE ACCEPTED BY LOCAL NODE.</p><div class="meta">RECIPIENT: ${esc(to)}<br>SUBJECT: ${esc(s)}</div><button onclick="home()">[ MAIN MENU ]</button><button onclick="compose()">[ NEW MESSAGE ]</button>`)}
-function directory(){page('AUTHORIZED DIRECTORY',`<div class="meta">${db.users.map(u=>esc(emailOf(u.login))+' // '+u.role.toUpperCase()).join('<br>')}</div><button onclick="home()">[ BACK ]</button>`)}
-function users(){if(me.role!=='admin')return;page('ADMINISTRATION // USER ACCOUNTS',`${db.users.map(u=>`<div class="msg"><b>${esc(emailOf(u.login))}</b> — ${u.role.toUpperCase()} ${u.login!=='ADMIN'?`<button onclick="removeUser('${esc(u.login)}')">[ DELETE ]</button>`:''}</div>`).join('')}<h2>CREATE ACCOUNT</h2><label>LOGIN (WITHOUT @SCHRECKNET.COM)</label><input id="newlogin" placeholder="e.g. A"><label>TEMPORARY PASSWORD</label><input id="newpass"><label>ROLE</label><select id="role"><option value="player">PLAYER</option><option value="admin">ADMINISTRATOR</option></select><button onclick="createUser()">[ CREATE ACCOUNT ]</button><button onclick="home()">[ BACK ]</button><div id="err"></div><div class="notice">DEMO ONLY: passwords are not securely stored.</div>`)}
-function createUser(){
-  let raw=document.getElementById('newlogin').value.trim();
-  let l=loginPart(raw),p=document.getElementById('newpass').value,r=document.getElementById('role').value;
-  if(!l||! /^[A-Z0-9._+-]+$/.test(l)||!p||db.users.some(u=>u.login===l)){
-    document.getElementById('err').textContent='ENTER A UNIQUE LOGIN AND A PASSWORD. THE EMAIL DOMAIN IS ADDED AUTOMATICALLY.';
-    return;
+
+function loginView() {
+  masthead.classList.remove("hidden");
+  page("REMOTE ACCESS // USER AUTHENTICATION", `<div style="max-width:520px">
+    <p>AUTHORIZED USER AUTHENTICATION REQUIRED.</p>
+    <div class="meta">ENTER YOUR AUTHORIZED CREDENTIALS.</div>
+    <label>LOGIN</label><input id="login" autocomplete="username" placeholder="e.g. w.hargreaves">
+    <label>ACCESS PASSWORD</label><input id="password" type="password" autocomplete="current-password">
+    <p><button id="connectBtn" onclick="login()">[ CONNECT ]</button></p>
+    <div id="loginError" class="error" role="status"></div>
+  </div>`);
+  document.getElementById("password")?.addEventListener("keydown", e => { if (e.key === "Enter") login(); });
+}
+
+async function login() {
+  const loginValue = document.getElementById("login")?.value.trim() || "";
+  const password = document.getElementById("password")?.value || "";
+  const button = document.getElementById("connectBtn");
+  if (button) button.disabled = true;
+  showError("loginError", "AUTHENTICATING...");
+  try {
+    const result = await api("login", { login: loginValue, password });
+    session = result.session;
+    profile = result.profile;
+    sessionStorage.setItem("nafs_session", JSON.stringify(session));
+    sessionStorage.setItem("nafs_profile", JSON.stringify(profile));
+    await loadContacts();
+    await home();
+  } catch (error) {
+    showError("loginError", error.message || "ACCESS DENIED.");
+  } finally {
+    if (button) button.disabled = false;
   }
-  db.users.push({login:l,password:p,role:r});
-  save();users();
 }
-function removeUser(l){if(l==='ADMIN'||!confirm('DELETE '+l+' AND THEIR MAIL?'))return;db.users=db.users.filter(u=>u.login!==l);db.messages=db.messages.filter(m=>m.from!==l&&m.to!==l);save();users()}
-document.getElementById('masthead').classList.add('hidden');
-const remembered=rememberedUser();
-const restored=db.users.find(u=>u.login===remembered);
-if(restored){me=restored;document.getElementById('masthead').classList.remove('hidden');home()}
-else{clearRememberedUser();sessionGate();}
-</script></body></html>
+
+function logout() {
+  session = null; profile = null; contacts = { players: [], personas: [] };
+  sessionStorage.removeItem("nafs_session");
+  sessionStorage.removeItem("nafs_profile");
+  loginView();
+}
+
+async function loadContacts() {
+  const result = await api("list-contacts");
+  contacts = { players: result.players || [], personas: result.personas || [] };
+}
+
+function displayNameForMessage(message, side) {
+  if (side === "from") {
+    if (message.sender_persona_id) return contacts.personas.find(p => p.id === message.sender_persona_id)?.email || "PERSONA";
+    return contacts.players.find(p => p.id === message.sender_id)?.mail_address || (message.sender_id === profile?.id ? profile.mail_address : "PLAYER");
+  }
+  if (message.recipient_persona_id) return contacts.personas.find(p => p.id === message.recipient_persona_id)?.email || "PERSONA";
+  return contacts.players.find(p => p.id === message.recipient_id)?.mail_address || (message.recipient_id === profile?.id ? profile.mail_address : "PLAYER");
+}
+
+function unreadCount(messages) {
+  return messages.filter(m => !m.read_at && (m.recipient_id === profile?.id || (isAdmin() && m.recipient_persona_id === selectedPersona?.id))).length;
+}
+
+async function home() {
+  try {
+    const result = await api("list-messages", isAdmin() && selectedPersona ? { persona_id: selectedPersona.id } : {});
+    currentMessages = result.messages || [];
+    const unread = isAdmin() ? unreadCount(currentMessages) : currentMessages.filter(m => m.recipient_id === profile.id && !m.read_at).length;
+    page("MAIN MENU // " + esc(profile.username), `<div class="row">
+      <aside class="side">
+        <div class="meta">USER: ${esc(profile.mail_address || profile.username)}</div>
+        <nav class="menu">
+          ${isAdmin() ? `<button onclick="adminPanel()">[1] ADMINISTRATION</button><button onclick="personaMailboxes()">[2] PERSONA MAILBOXES</button>` : `<button class="inbox-menu" onclick="inbox()">[1] INBOX <span>[${unread}]</span></button><button onclick="sent()">[2] SENT MAIL</button><button onclick="compose()">[3] COMPOSE</button>`}
+          <button onclick="logout()">[Q] LOGOUT</button>
+        </nav>
+      </aside>
+      <section class="content"><p>CONNECTION ESTABLISHED.</p>
+        <pre>NAFS INTERNAL MESSAGE EXCHANGE
+MAIL TRANSFER SERVICE READY.
+AWAITING COMMAND...</pre>
+        <div class="notice">REMOTE OPERATIONS TERMINAL // SESSION ACTIVE</div>
+      </section>
+    </div>`);
+  } catch (error) { page("SYSTEM ERROR", `<p class="error">${esc(error.message)}</p><button onclick="logout()">[ BACK TO LOGIN ]</button>`); }
+}
+
+async function refreshMessages(personaId = null) {
+  const result = await api("list-messages", personaId ? { persona_id: personaId } : {});
+  currentMessages = result.messages || [];
+  return currentMessages;
+}
+
+function inbox() {
+  const rows = currentMessages.filter(m => m.recipient_id === profile.id);
+  renderList("INCOMING MESSAGES", rows);
+}
+function sent() {
+  const rows = currentMessages.filter(m => m.sender_id === profile.id);
+  renderList("OUTGOING MESSAGES", rows);
+}
+function renderList(title, rows) {
+  const sorted = [...rows].sort((a,b) => new Date(b.created_at) - new Date(a.created_at));
+  page(title, `<div class="meta">${sorted.length} MESSAGE(S) FOUND.</div>
+    ${sorted.length ? sorted.map(m => `<div class="msg ${m.read_at ? "" : "unread"}" onclick="openMail('${m.id}')">
+      <b>${esc(m.subject)}</b><div class="meta">FROM: ${esc(displayNameForMessage(m,"from"))} &nbsp; TO: ${esc(displayNameForMessage(m,"to"))}<br>TIME: ${esc(stamp(m.created_at))}</div>
+    </div>`).join("") : "<p>NO MESSAGES FOUND.</p>"}
+    <button onclick="home()">[ MAIN MENU ]</button>`);
+}
+
+async function openMail(id) {
+  const m = currentMessages.find(x => x.id === id);
+  if (!m) return;
+  if (m.recipient_id === profile.id && !m.read_at) {
+    await api("mark-read", { message_id: id });
+    m.read_at = new Date().toISOString();
+  }
+  replyTarget = m;
+  page("MESSAGE BUFFER", `<div class="meta">
+    FROM: ${esc(displayNameForMessage(m,"from"))}<br>
+    TO: ${esc(displayNameForMessage(m,"to"))}<br>
+    SUBJECT: ${esc(m.subject)}<br>TIME: ${esc(stamp(m.created_at))}
+  </div><hr style="border:0;border-top:1px dashed var(--d)"><pre>${esc(m.body)}</pre>
+  <button onclick="inbox()">[ INBOX ]</button>
+  <button onclick="composeReply()">[ REPLY ]</button>
+  <button onclick="home()">[ MAIN MENU ]</button>`);
+}
+
+function composeReply() {
+  if (!replyTarget) return compose();
+  const senderId = replyTarget.sender_id;
+  if (!senderId) return compose();
+  const target = contacts.players.find(p => p.id === senderId);
+  compose(target?.id || "", "RE: " + replyTarget.subject);
+}
+
+function compose(toId = "", subject = "") {
+  const options = [
+    ...contacts.players.filter(p => p.id !== profile.id).map(p => `<option value="p:${p.id}" ${toId===p.id?"selected":""}>${esc(p.mail_address)} — ${esc(p.display_name)}</option>`),
+    ...contacts.personas.map(p => `<option value="c:${p.id}" ${toId===p.id?"selected":""}>${esc(p.email)} — ${esc(p.name)}</option>`)
+  ].join("");
+  page("NEW MESSAGE // BUFFER", `<label>TO</label><select id="recipient">${options}</select>
+    <label>SUBJECT</label><input id="subject" maxlength="200" value="${esc(subject)}">
+    <label>MESSAGE BODY</label><textarea id="messageBody" maxlength="10000"></textarea>
+    <button id="sendBtn" onclick="sendMessage()">[ SEND MESSAGE ]</button><button onclick="home()">[ CANCEL ]</button><div id="sendError" class="error"></div>`);
+}
+
+async function sendMessage() {
+  const value = document.getElementById("recipient")?.value || "";
+  const subject = document.getElementById("subject")?.value.trim() || "";
+  const message = document.getElementById("messageBody")?.value.trim() || "";
+  const payload = { subject, message };
+  if (value.startsWith("p:")) payload.recipient_id = value.slice(2);
+  else if (value.startsWith("c:")) payload.recipient_persona_id = value.slice(2);
+  else return showError("sendError", "SELECT A RECIPIENT.");
+  try {
+    await api("send-message", payload);
+    page("MESSAGE TRANSMITTED", `<p>MESSAGE ACCEPTED BY NAFS NODE.</p><div class="meta">RECIPIENT: ${esc(value)}<br>SUBJECT: ${esc(subject)}</div><button onclick="home()">[ MAIN MENU ]</button><button onclick="compose()">[ NEW MESSAGE ]</button>`);
+  } catch (error) { showError("sendError", error.message); }
+}
+
+async function adminPanel() {
+  try {
+    const [u, p] = await Promise.all([api("list-users"), api("list-personas")]);
+    const users = u.users || [], personas = p.personas || [];
+    page("ADMINISTRATION // NAFS DIRECTORY", `
+      <h2>PLAYER ACCOUNTS</h2>
+      ${users.map(x => `<div class="msg"><b>${esc(x.username)}</b> — ${esc(x.display_name)}<div class="meta">${esc(x.mail_address)}</div></div>`).join("") || "<p>NO PLAYER ACCOUNTS.</p>"}
+      <h2>CREATE PLAYER ACCOUNT</h2>
+      <label>LOGIN</label><input id="newLogin" placeholder="e.g. w.hargreaves">
+      <label>DISPLAY NAME</label><input id="newDisplay">
+      <label>GAME MAILBOX</label><input id="newMail" placeholder="dispatch@schrecknet.com">
+      <label>TEMPORARY PASSWORD</label><input id="newPassword" type="password">
+      <button onclick="createPlayer()">[ CREATE PLAYER ]</button><div id="adminError" class="error"></div>
+      <h2>PERSONAS</h2>${personas.map(x => `<div class="msg">${esc(x.name)} — ${esc(x.email)} — ${x.active?"ACTIVE":"INACTIVE"}</div>`).join("") || "<p>NO PERSONAS.</p>"}
+      <button onclick="personaAdmin()">[ MANAGE PERSONAS ]</button><button onclick="home()">[ MAIN MENU ]</button>`);
+  } catch (error) { page("ADMINISTRATION ERROR", `<p class="error">${esc(error.message)}</p><button onclick="home()">[ BACK ]</button>`); }
+}
+
+async function createPlayer() {
+  const payload = {
+    username: document.getElementById("newLogin").value.trim(),
+    display_name: document.getElementById("newDisplay").value.trim(),
+    mail_address: document.getElementById("newMail").value.trim(),
+    password: document.getElementById("newPassword").value
+  };
+  try { await api("create-user", payload); await adminPanel(); }
+  catch (error) { showError("adminError", error.message); }
+}
+
+async function personaAdmin() {
+  const result = await api("list-personas");
+  const personas = result.personas || [];
+  page("ADMINISTRATION // PERSONAS", `
+    ${personas.map(p => `<div class="msg"><b>${esc(p.name)}</b><div class="meta">${esc(p.email)} // ${p.active?"ACTIVE":"INACTIVE"}</div>
+      <button onclick="togglePersona('${p.id}',${!p.active})">[ ${p.active?"DEACTIVATE":"ACTIVATE"} ]</button></div>`).join("")}
+    <h2>CREATE PERSONA</h2><label>NAME</label><input id="personaName">
+    <label>MAIL ADDRESS</label><input id="personaEmail" placeholder="name@schrecknet.com">
+    <button onclick="createPersona()">[ CREATE PERSONA ]</button><div id="personaError" class="error"></div>
+    <button onclick="adminPanel()">[ BACK ]</button>`);
+}
+async function createPersona() {
+  try {
+    await api("create-persona", { name: document.getElementById("personaName").value.trim(), email: document.getElementById("personaEmail").value.trim() });
+    await personaAdmin();
+  } catch (error) { showError("personaError", error.message); }
+}
+async function togglePersona(id, active) {
+  try { await api("update-persona", { id, active }); await personaAdmin(); }
+  catch (error) { alert(error.message); }
+}
+
+async function personaMailboxes() {
+  try {
+    const result = await api("list-personas");
+    const personas = (result.personas || []).filter(p => p.active);
+    page("PERSONA MAILBOXES // ADMIN", `${personas.map(p => `<div class="msg" onclick="openPersonaMailbox('${p.id}')"><b>${esc(p.name)}</b><div class="meta">${esc(p.email)}</div></div>`).join("") || "<p>NO ACTIVE PERSONAS.</p>"}<button onclick="home()">[ BACK ]</button>`);
+  } catch (error) { page("ERROR", `<p class="error">${esc(error.message)}</p><button onclick="home()">[ BACK ]</button>`); }
+}
+async function openPersonaMailbox(id) {
+  selectedPersona = contacts.personas.find(p => p.id === id) || null;
+  try {
+    const result = await api("list-messages", { persona_id: id });
+    currentMessages = result.messages || [];
+    const rows = currentMessages.filter(m => m.recipient_persona_id === id);
+    page("PERSONA INBOX // " + esc(selectedPersona?.email || ""), `${rows.map(m => `<div class="msg ${m.read_at?"":"unread"}" onclick="openPersonaMail('${m.id}')"><b>${esc(m.subject)}</b><div class="meta">FROM: ${esc(displayNameForMessage(m,"from"))} // ${esc(stamp(m.created_at))}</div></div>`).join("") || "<p>NO MESSAGES FOUND.</p>"}<button onclick="personaMailboxes()">[ BACK ]</button>`);
+  } catch (error) { page("ERROR", `<p class="error">${esc(error.message)}</p><button onclick="personaMailboxes()">[ BACK ]</button>`); }
+}
+async function openPersonaMail(id) {
+  const m = currentMessages.find(x => x.id === id);
+  if (!m) return;
+  if (m.recipient_persona_id === selectedPersona?.id && !m.read_at) {
+    await api("mark-read", { message_id: id, persona_id: selectedPersona.id });
+    m.read_at = new Date().toISOString();
+  }
+  replyTarget = m;
+  page("PERSONA MESSAGE BUFFER", `<div class="meta">FROM: ${esc(displayNameForMessage(m,"from"))}<br>TO: ${esc(displayNameForMessage(m,"to"))}<br>SUBJECT: ${esc(m.subject)}<br>TIME: ${esc(stamp(m.created_at))}</div><hr style="border:0;border-top:1px dashed var(--d)"><pre>${esc(m.body)}</pre><button onclick="replyAsPersona()">[ REPLY AS PERSONA ]</button><button onclick="openPersonaMailbox(selectedPersona.id)">[ BACK TO INBOX ]</button>`);
+}
+function replyAsPersona() {
+  if (!selectedPersona || !replyTarget) return;
+  const playerId = replyTarget.sender_id;
+  if (!playerId) return alert("This message has no player sender.");
+  const player = contacts.players.find(p => p.id === playerId);
+  page("PERSONA REPLY // " + esc(selectedPersona.email), `<div class="meta">TO: ${esc(player?.mail_address || "PLAYER")}</div>
+    <label>SUBJECT</label><input id="personaSubject" value="${esc("RE: " + replyTarget.subject)}">
+    <label>MESSAGE BODY</label><textarea id="personaBody"></textarea>
+    <button onclick="sendPersonaReply('${playerId}')">[ SEND AS PERSONA ]</button><button onclick="openPersonaMailbox(selectedPersona.id)">[ CANCEL ]</button><div id="personaReplyError" class="error"></div>`);
+}
+async function sendPersonaReply(playerId) {
+  try {
+    await api("send-as-persona", { persona_id: selectedPersona.id, recipient_id: playerId, subject: document.getElementById("personaSubject").value.trim(), message: document.getElementById("personaBody").value.trim() });
+    await openPersonaMailbox(selectedPersona.id);
+  } catch (error) { showError("personaReplyError", error.message); }
+}
+
+async function restoreSession() {
+  try {
+    const savedSession = sessionStorage.getItem("nafs_session");
+    const savedProfile = sessionStorage.getItem("nafs_profile");
+    if (savedSession && savedProfile) {
+      session = JSON.parse(savedSession); profile = JSON.parse(savedProfile);
+      await api("list-contacts");
+      await loadContacts();
+      await home();
+      return;
+    }
+  } catch (error) {
+    session = null; profile = null;
+    sessionStorage.removeItem("nafs_session"); sessionStorage.removeItem("nafs_profile");
+  }
+  sessionGate();
+}
+restoreSession();
+</script>
+</body></html>
