@@ -114,7 +114,7 @@ function sessionGate() {
   const timer = setInterval(() => {
     const target = document.getElementById("connectlog");
     if (!target) { clearInterval(timer); return; }
-    target.textContent += lines[i++] + "\\n";
+    target.textContent += lines[i++] + "\n";
     if (i >= lines.length) clearInterval(timer);
   }, 100);
 }
@@ -339,7 +339,14 @@ async function openPersonaMailbox(id) {
     const result = await api("list-messages", { persona_id: id });
     currentMessages = result.messages || [];
     const rows = currentMessages.filter(m => m.recipient_persona_id === id);
-    page("PERSONA INBOX // " + esc(selectedPersona?.email || ""), `${rows.map(m => `<div class="msg ${m.read_at?"":"unread"}" onclick="openPersonaMail('${m.id}')"><b>${esc(m.subject)}</b><div class="meta">FROM: ${esc(displayNameForMessage(m,"from"))} // ${esc(stamp(m.created_at))}</div></div>`).join("") || "<p>NO MESSAGES FOUND.</p>"}<button onclick="personaMailboxes()">[ BACK ]</button>`);
+    const sentRows = currentMessages.filter(m => m.sender_persona_id === id);
+    page("PERSONA MAILBOX // " + esc(selectedPersona?.email || ""), `
+      <button onclick="composeAsPersona()">[ COMPOSE AS PERSONA ]</button>
+      <h3>INBOX</h3>
+      ${rows.map(m => `<div class="msg ${m.read_at?"":"unread"}" onclick="openPersonaMail('${m.id}')"><b>${esc(m.subject)}</b><div class="meta">FROM: ${esc(displayNameForMessage(m,"from"))} // ${esc(stamp(m.created_at))}</div></div>`).join("") || "<p>NO INCOMING MESSAGES.</p>"}
+      <h3>SENT</h3>
+      ${sentRows.map(m => `<div class="msg" onclick="openPersonaMail('${m.id}')"><b>${esc(m.subject)}</b><div class="meta">TO: ${esc(displayNameForMessage(m,"to"))} // ${esc(stamp(m.created_at))}</div></div>`).join("") || "<p>NO SENT MESSAGES.</p>"}
+      <button onclick="personaMailboxes()">[ BACK ]</button>`);
   } catch (error) { page("ERROR", `<p class="error">${esc(error.message)}</p><button onclick="personaMailboxes()">[ BACK ]</button>`); }
 }
 async function openPersonaMail(id) {
@@ -352,6 +359,31 @@ async function openPersonaMail(id) {
   replyTarget = m;
   page("PERSONA MESSAGE BUFFER", `<div class="meta">FROM: ${esc(displayNameForMessage(m,"from"))}<br>TO: ${esc(displayNameForMessage(m,"to"))}<br>SUBJECT: ${esc(m.subject)}<br>TIME: ${esc(stamp(m.created_at))}</div><hr style="border:0;border-top:1px dashed var(--d)"><pre>${esc(m.body)}</pre><button onclick="replyAsPersona()">[ REPLY AS PERSONA ]</button><button onclick="openPersonaMailbox(selectedPersona.id)">[ BACK TO INBOX ]</button>`);
 }
+
+function composeAsPersona() {
+  if (!selectedPersona) return;
+  const options = contacts.players.map(p => `<option value="${p.id}">${esc(p.mail_address || p.username)} — ${esc(p.display_name || p.username)}</option>`).join("");
+  page("NEW MESSAGE // " + esc(selectedPersona.email), `
+    <div class="meta">SENDER: ${esc(selectedPersona.email)}</div>
+    <label>TO PLAYER</label><select id="personaRecipient">${options || "<option value=''>NO PLAYER ACCOUNTS</option>"}</select>
+    <label>SUBJECT</label><input id="personaNewSubject" maxlength="200">
+    <label>MESSAGE BODY</label><textarea id="personaNewBody" maxlength="10000"></textarea>
+    <button onclick="sendNewAsPersona()">[ SEND AS PERSONA ]</button>
+    <button onclick="openPersonaMailbox(selectedPersona.id)">[ CANCEL ]</button>
+    <div id="personaComposeError" class="error"></div>`);
+}
+async function sendNewAsPersona() {
+  const recipient_id = document.getElementById("personaRecipient")?.value || "";
+  const subject = document.getElementById("personaNewSubject")?.value.trim() || "";
+  const message = document.getElementById("personaNewBody")?.value.trim() || "";
+  if (!recipient_id) return showError("personaComposeError", "SELECT A PLAYER.");
+  if (!subject || !message) return showError("personaComposeError", "SUBJECT AND MESSAGE BODY ARE REQUIRED.");
+  try {
+    await api("send-as-persona", { persona_id: selectedPersona.id, recipient_id, subject, message });
+    await openPersonaMailbox(selectedPersona.id);
+  } catch (error) { showError("personaComposeError", error.message); }
+}
+
 function replyAsPersona() {
   if (!selectedPersona || !replyTarget) return;
   const playerId = replyTarget.sender_id;
